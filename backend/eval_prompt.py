@@ -12,6 +12,12 @@ data/eval/run_<name>.json，之後要比較任兩次不必重新花 API 配額�
     python eval_prompt.py --score baseline v2   # 只比對已存檔的結果，不打 API
 
 OpenRouter 免費層每日 50 個 request，一輪要 18 個，一天最多跑兩輪。
+
+注意：`baseline` 只是「跑 llm.SYSTEM_PROMPT」的意思，不是固定的某一版 prompt。
+llm.SYSTEM_PROMPT 現在讀 prompts/ 底下的檔案（見 llm.ACTIVE_PROMPT_PATH），
+所以換了正式 prompt 之後，新的 baseline 就不能跟舊的 run_baseline.json 混著比。
+比較任兩個版本前，先確認報表表頭的 judged 數一樣——子集跑出來的數字
+不能拿去跟整輪比。
 """
 
 import argparse
@@ -33,7 +39,15 @@ def load_truth() -> tuple[dict[str, str], set[str]]:
 def run(name: str, prompt: str | None, limit: int | None, terms: Path | None) -> Path:
     from app import llm
 
+    from app import corrector
+
     items = json.loads(FROZEN.read_text(encoding="utf-8"))
+    # 高頻中文詞在正式流程裡是程式擋掉、不送 LLM 的（見 corrector.COMMON_WORD_FREQ）。
+    # 評測要跟正式流程一致，否則算出來的 precision 灌了水。
+    blocked = [x["term"] for x in items if x.get("word_freq", 0) > corrector.COMMON_WORD_FREQ]
+    if blocked:
+        items = [x for x in items if x["term"] not in set(blocked)]
+        print(f"詞頻硬擋 {len(blocked)} 個：{'、'.join(blocked)}", flush=True)
     if terms:
         # 子集模式：只跑指定的詞。用來在配額不夠跑整輪時針對 recall 做探測。
         # 注意這樣算出的 precision 沒有意義 —— 子集刻意塞滿難題，

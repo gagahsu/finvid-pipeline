@@ -8,6 +8,7 @@
 
 import json
 import re
+from pathlib import Path
 
 import httpx
 
@@ -17,34 +18,13 @@ API_URL = "https://openrouter.ai/api/v1/chat/completions"
 
 BATCH_SIZE = 12
 
-SYSTEM_PROMPT = """你是台股財經逐字稿的校對助理。
-
-逐字稿由語音辨識產生，股票名稱常因發音相近而聽錯（例如「鴻海」被聽成「紅海」）。
-你會收到多筆待判斷項目，每筆包含一個句子、句中的可疑詞，以及模糊比對出的候選股票。
-
-可疑詞是用滑動視窗機械切出來的，很多根本不是完整詞，只是橫跨兩個詞的殘片。
-每筆會附上該句的斷詞結果與「是否對齊詞界」，這是判斷的重要依據。
-
-逐筆判斷該可疑詞是否應替換成某個候選：
-
-- 只有在你有把握該詞確實是在講那支股票時才替換。沒把握就不要改。
-- 對齊詞界=否，通常代表這個可疑詞是切壞的殘片，例如「今天是開始大買」切出
-  「是開」、「說實話是繼續」切出「是繼」、「今天連亞衝上去」切出「天連」。
-  這種一律不要替換。
-- 但對齊詞界=否也可能只是斷詞器不認得誤聽的字（例如「台大電」被切成
-  「台大/電影」）。若該殘片本身就是完整的公司名稱誤寫、且語境明顯在談個股，
-  仍然可以替換。判斷依據是「這個詞在句中是不是一個獨立的指稱對象」。
-- 語境要合理：前後文明顯在談該公司或該產業，才有理由替換。
-- 可疑詞若本身就是正常的一般詞彙（例如「大家」「新高」「經濟」「壓力」），
-  或是人名、地名，不要替換。
-- 候選清單只是模糊比對結果，可能全部都是錯的。
-
-輸出格式：只輸出 JSON 物件，不要有任何其他文字或 markdown 標記。
-{"results": [{"index": 項目編號, "term": "原可疑詞", "replace": true/false, "symbol": "代號或null", "name": "股票名稱或null", "confidence": 0.0到1.0, "reason": "簡短理由"}]}
-
-reason 必須簡短（20 字內）且不可包含雙引號或換行。
-每個項目都要有對應的結果，index 要跟輸入的編號一致，term 要原封不動照抄輸入的可疑詞。
-即使某項你無法判斷，也要輸出該項並填 replace=false，不可跳過不編號。"""
+# 正式流程用的校正 prompt。
+#
+# 這裡刻意讀檔而不是硬寫字串：先前 llm.SYSTEM_PROMPT 與 prompts/ 底下的變體
+# 各自演化，結果 eval 量到最好的版本從來沒被接上正式流程（baseline F1 0.467，
+# 而當時 prompts/v5.txt 已經是 0.722）。改成單一來源之後，換版本只要改這一行。
+ACTIVE_PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "v5.txt"
+SYSTEM_PROMPT = ACTIVE_PROMPT_PATH.read_text(encoding="utf-8")
 
 
 class LLMError(RuntimeError):
@@ -230,15 +210,33 @@ def judge_batch(items: list[dict], system_prompt: str | None = None) -> dict[int
     """
     blocks = []
     for i, item in enumerate(items):
+        # 候選若帶 on_screen（app/screenboard.py 掃出來的畫面白名單），
+        # 就在名稱後面標出來——這是 LLM 判斷該不該替換最強的旁證。
+        # 沒掃過畫面的影片不會有這個欄位，格式就退回原樣。
         cands = "、".join(
-            f"{c['symbol']} {c['name_zh']}({c['score']:.0f})" for c in item["candidates"]
+            f"{c['symbol']} {c['name_zh']}({c['score']:.0f}"
+            + (f"，畫面{'有' if c['on_screen'] else '無'}" if "on_screen" in c else "")
+            + ")"
+            for c in item["candidates"]
         )
         aligned = item.get("aligned")
         aligned_text = {True: "是", False: "否", None: "無法判定"}[aligned]
+        # 詞頻是「這串字本身是不是一個常用中文詞」。成詞的要更小心，
+        # 說話者多半就是在講那個意思。
+        #
+        # 不成詞（0）則是含混訊號：真的誤聽是 0，滑動視窗切壞的殘片也是 0。
+        # 試過把「不成詞」明講成不構成替換理由（prompts/v7.txt），殘片誤判
+        # （是疊／是開／是電）確實全消失，但 model 整體變保守，連聯軍→聯鈞、
+        # 重達→眾達這種真陽性也一起否掉：P 65.0%→73.3%，R 81.2%→68.8%。
+        # 漏掉是永久漏掉，所以正式流程留 v5。殘片要在候選生成階段用程式砍。
+        freq = item.get("word_freq")
+        freq_text = ""
+        if freq is not None:
+            freq_text = f"，通用詞頻：{freq}" + ("（不成詞）" if freq == 0 else "")
         blocks.append(
             f"[{i}] 句子：{item['sentence']}\n"
             f"    斷詞：{item.get('segmented', '')}\n"
-            f"    可疑詞：{item['suspect']}（對齊詞界：{aligned_text}）\n"
+            f"    可疑詞：{item['suspect']}（對齊詞界：{aligned_text}{freq_text}）\n"
             f"    候選：{cands}"
         )
 
