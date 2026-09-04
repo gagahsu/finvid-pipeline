@@ -38,6 +38,11 @@ DISCLAIMER = (
 SYSTEM_PROMPT = """你是財經內容編輯。你會收到一支台股財經節目的逐字稿，
 要把它整理成一篇資訊密度高、可以獨立閱讀的重點文章與社群貼文。
 
+逐字稿前面可能還附一份「從節目畫面 OCR 讀出來的資料」，分成節目段落與個股清單。
+那份資料自己會說明哪一部分可信、哪一部分有錯字，照它寫的用。
+個股清單的股號是跟資料庫核對過的，寫代號時以那份為準，不要自己回想；
+清單裡沒有、但逐字稿明確談到的個股仍然要寫，只是不確定代號時就別寫代號。
+
 最重要的規則：**不可以照抄逐字稿**。
 
 逐字稿是口語，充滿贅字、重複與跳躍。你的工作是理解它在講什麼，
@@ -369,8 +374,14 @@ def summarize(video_id: str, drafts_dir: Path | None = None) -> dict:
     from app import llm
     from app.config import settings
 
+    from app import outline
+
     transcript = load_transcript(video_id)
-    data = llm.complete_json(SYSTEM_PROMPT, transcript, max_tokens=MAX_OUTPUT_TOKENS)
+    # 掃過畫面的影片多附一份大綱（段落標題 + 畫面上出現的個股），沒掃過就只有逐字稿。
+    # 逐字稿放最後：它最長，放前面的短資訊容易被 model 忽略。
+    screen = outline.render(video_id)
+    user_input = f"{screen}\n\n---\n\n## 逐字稿\n\n{transcript}" if screen else transcript
+    data = llm.complete_json(SYSTEM_PROMPT, user_input, max_tokens=MAX_OUTPUT_TOKENS)
 
     title = (data.get("title") or "").strip() or f"影片重點整理 {video_id}"
     article = data.get("article") or ""

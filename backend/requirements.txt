@@ -4,7 +4,6 @@ uvicorn[standard]
 pydantic-settings
 
 # 下載與轉錄
-pytubefix
 faster-whisper
 
 # 股票代號校正
@@ -16,6 +15,13 @@ httpx
 # IG 圖卡渲染
 pillow
 
+# 畫面 OCR（app/ocr.py, app/frames.py, app/screenboard.py）
+# 節目畫面上的股號是節目組打的，比語音辨識可靠，拿來當校正候選白名單。
+# rapidocr 會一併裝上 onnxruntime 與 opencv（frames.py 的 hash 去重也用 opencv）。
+# 模型權重是簡中的，輸出要過 opencc s2twp 轉回台灣繁體，見 app/ocr.py。
+rapidocr
+opencc-python-reimplemented
+
 # YouTube RSS 輪詢（app/rss.py）
 # feed 解析用標準庫 xml.etree，HTTP 沿用上面的 httpx，所以只需要排程器。
 apscheduler
@@ -23,6 +29,7 @@ apscheduler
 # 只給 app/rss.py 的 backfill 用（--flat-playlist 拉歷史 video_id），走 subprocess 呼叫。
 # 音訊下載不用它，原因見 app/downloader.py 的說明。
 yt-dlp
+bgutil-ytdlp-pot-provider
 
 # 以下尚未使用，是 roadmap 上的階段才會用到，先留著避免日後漏裝：
 # playwright   — HTML 轉截圖（圖卡的另一條路）

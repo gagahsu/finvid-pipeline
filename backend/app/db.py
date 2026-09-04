@@ -91,6 +91,43 @@ CREATE TABLE IF NOT EXISTS corrections (
 
 CREATE INDEX IF NOT EXISTS idx_corrections_video ON corrections(video_id);
 
+-- 節目畫面上出現過的股票，由 app/screenboard.py 掃出來，當作該集校正的候選白名單。
+--
+-- tier 是證據強度：
+--   pair 同一列有股號也有股名，兩者在 tickers 表對得起來，最可信
+--   name 只比對到股名，容許 OCR 形近錯誤
+--   code 只有一串合法四位數，可能其實是股價或指數點位，最弱
+--
+-- raw 留下 OCR 的原始字串，方便事後稽核「畫面上到底寫了什麼」，
+-- 也能反過來看出 OCR 常錯在哪些字。
+CREATE TABLE IF NOT EXISTS screen_tickers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    video_id TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    name_zh TEXT NOT NULL,
+    tier TEXT NOT NULL,
+    first_seen REAL,
+    shots INTEGER NOT NULL DEFAULT 1,
+    raw TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (video_id, symbol)
+);
+
+CREATE INDEX IF NOT EXISTS idx_screen_tickers_video ON screen_tickers(video_id);
+
+-- 節目底部標題條掃出來的段落，由 app/outline.py 產生。
+-- 那是節目自己打的段落標題，等於一份現成的章節表，摘要階段拿來對齊分節。
+CREATE TABLE IF NOT EXISTS screen_topics (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    video_id TEXT NOT NULL,
+    start REAL NOT NULL,
+    end REAL NOT NULL,
+    title TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_screen_topics_video ON screen_topics(video_id);
+
 -- 一支影片可以有多個版本的摘要：重跑摘要階段、或人工在審核台改完想留底，
 -- 都是新增一列而非覆寫。version 由寫入端取「目前最大值 + 1」。
 --
